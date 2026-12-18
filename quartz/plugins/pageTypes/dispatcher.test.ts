@@ -1,8 +1,10 @@
 import test, { describe } from "node:test"
 import assert from "node:assert"
-import { collectComponents, resolveLayout } from "./dispatcher"
+import { collectComponents, PageTypeDispatcher, resolveLayout } from "./dispatcher"
 import { QuartzPageTypePluginInstance } from "../types"
 import { QuartzComponent } from "../../components/types"
+import type { BuildCtx } from "../../util/ctx"
+import type { StaticResources } from "../../util/resources"
 
 const StubA: QuartzComponent = (() => null) as unknown as QuartzComponent
 const StubB: QuartzComponent = (() => null) as unknown as QuartzComponent
@@ -141,4 +143,44 @@ describe("collectComponents", () => {
     const result = collectComponents(pageTypes, sharedDefaults, byPageType)
     assert.ok(result.every((component) => component))
   })
+})
+
+describe("PageTypeDispatcher asynchronous page generators", () => {
+  for (const mode of ["emit", "partialEmit"] as const) {
+    test(`${mode} awaits asynchronous generators before running lower-priority page types`, async () => {
+      const calls: string[] = []
+      const pageTypes = [
+        makePageType({
+          priority: 10,
+          generate: () => {
+            calls.push("sync")
+            return []
+          },
+        }),
+        makePageType({
+          priority: 20,
+          generate: async () => {
+            await Promise.resolve()
+            calls.push("async")
+            return []
+          },
+        }),
+      ]
+      const ctx = {
+        cfg: { configuration: {}, plugins: { pageTypes } },
+        virtualPages: [],
+      } as unknown as BuildCtx
+      const resources: StaticResources = { css: [], js: [], additionalHead: [] }
+      const dispatcher = PageTypeDispatcher({ defaults: { head: StubHead } })
+      const emitted = await (mode === "emit"
+        ? dispatcher.emit(ctx, [], resources)
+        : dispatcher.partialEmit!(ctx, [], resources, []))
+
+      assert.ok(emitted)
+      for await (const _ of emitted) {
+        assert.fail("No pages should be emitted")
+      }
+      assert.deepStrictEqual(calls, ["async", "sync"])
+    })
+  }
 })
